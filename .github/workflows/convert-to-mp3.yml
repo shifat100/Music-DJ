@@ -1,0 +1,86 @@
+name: Convert OGG to MP3 (Download ZIP)
+
+on:
+  workflow_dispatch:
+    inputs:
+      sample_rate:
+        description: 'Sample rate (Hz)'
+        required: true
+        default: '22050'
+        type: choice
+        options:
+          - '16000'
+          - '22050'
+          - '44100'
+      bitrate:
+        description: 'MP3 Bitrate'
+        required: true
+        default: '64k'
+        type: choice
+        options:
+          - '48k'
+          - '64k'
+          - '96k'
+          - '128k'
+      channels:
+        description: 'Audio Channels (1 = Mono, 2 = Stereo)'
+        required: true
+        default: '1'
+        type: choice
+        options:
+          - '1'
+          - '2'
+
+permissions:
+  contents: read
+
+jobs:
+  convert-audio:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Convert .ogg files to .mp3
+        env:
+          SAMPLE_RATE: ${{ github.event.inputs.sample_rate }}
+          BITRATE: ${{ github.event.inputs.bitrate }}
+          CHANNELS: ${{ github.event.inputs.channels }}
+          OUT_DIR: ${{ runner.temp }}/mp3_out
+        run: |
+          mkdir -p "$OUT_DIR"
+          count=0
+
+          while IFS= read -r -d '' file; do
+            rel="${file#./}"
+            out="$OUT_DIR/${rel%.*}.mp3"
+            mkdir -p "$(dirname "$out")"
+
+            echo "Converting: $rel -> ${rel%.*}.mp3"
+            ffmpeg -y -nostdin -loglevel error -i "$file" \
+              -vn -map_metadata -1 \
+              -ac "$CHANNELS" -ar "$SAMPLE_RATE" -b:a "$BITRATE" \
+              "$out"
+
+            count=$((count + 1))
+          done < <(find . -type f -iname "*.ogg" -not -path "./.git/*" -print0)
+
+          echo "Converted $count file(s)."
+          if [ "$count" -eq 0 ]; then
+            echo "Error: No .ogg files found in the repository."
+            exit 1
+          fi
+
+      - name: Upload converted MP3s as ZIP
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: musicdj-mp3-files
+          path: ${{ runner.temp }}/mp3_out
+          if-no-files-found: error
